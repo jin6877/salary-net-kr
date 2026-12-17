@@ -3,10 +3,10 @@ import {
   calculate,
   formatKRW,
   formatEok,
-  BASE_YEAR,
   DEFAULT_NONTAX_MONTHLY,
   RATES,
   type CalcInput,
+  type Year,
 } from "./lib/salary";
 import DeductionBars from "./components/DeductionBars";
 
@@ -17,22 +17,29 @@ const STEP = 1_000_000;
 interface Options {
   nonTaxMonthly: number;
   dependents: number;
-  childrenUnder20: number;
+  children: number;
   severanceIncluded: boolean;
 }
 
 const defaultOptions: Options = {
   nonTaxMonthly: DEFAULT_NONTAX_MONTHLY,
   dependents: 1,
-  childrenUnder20: 0,
+  children: 0,
   severanceIncluded: false,
 };
 
+// 자녀는 공제대상가족에 포함되므로 (본인 1명 + 자녀)를 넘지 않게 맞춘다. grow 면 가족 수를 늘린다.
+function family(dependents: number, children: number, grow = false) {
+  const c = Math.max(0, Math.min(10, Math.floor(children)));
+  const d = Math.max(1, Math.min(11, Math.floor(dependents)));
+  return grow ? { children: c, dependents: Math.max(d, c + 1) } : { children: Math.min(c, d - 1), dependents: d };
+}
+
 function Stat({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: boolean }) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-5">
+    <div className="rounded-xl border border-gray-200 bg-white p-4 sm:p-5">
       <div className="text-xs font-medium text-gray-500">{label}</div>
-      <div className={`mt-1.5 text-2xl font-semibold tabular-nums sm:text-3xl ${accent ? "text-blue-600" : "text-gray-900"}`}>
+      <div className={`mt-1.5 whitespace-nowrap text-xl font-semibold tabular-nums sm:text-3xl ${accent ? "text-blue-600" : "text-gray-900"}`}>
         {value}
       </div>
       {sub && <div className="mt-0.5 text-xs text-gray-400">{sub}</div>}
@@ -58,24 +65,24 @@ function OptionsPanel({ opts, setOpts }: { opts: Options; setOpts: (o: Options) 
         </div>
       </label>
       <label className="block">
-        <span className="text-sm text-gray-600">부양가족 수 (본인 포함)</span>
+        <span className="text-sm text-gray-600">공제대상가족 수 (본인·배우자·자녀 포함)</span>
         <input
           type="number"
           value={opts.dependents}
           min={1}
           max={11}
-          onChange={(e) => setOpts({ ...opts, dependents: Math.max(1, Math.min(11, Number(e.target.value))) })}
+          onChange={(e) => setOpts({ ...opts, ...family(Number(e.target.value), opts.children) })}
           className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-right tabular-nums text-gray-900 outline-none focus:border-blue-500"
         />
       </label>
       <label className="block">
-        <span className="text-sm text-gray-600">20세 이하 자녀 수</span>
+        <span className="text-sm text-gray-600">그중 8~20세 자녀 수</span>
         <input
           type="number"
-          value={opts.childrenUnder20}
+          value={opts.children}
           min={0}
           max={10}
-          onChange={(e) => setOpts({ ...opts, childrenUnder20: Math.max(0, Math.min(10, Number(e.target.value))) })}
+          onChange={(e) => setOpts({ ...opts, ...family(opts.dependents, Number(e.target.value), true) })}
           className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-right tabular-nums text-gray-900 outline-none focus:border-blue-500"
         />
       </label>
@@ -86,7 +93,7 @@ function OptionsPanel({ opts, setOpts }: { opts: Options; setOpts: (o: Options) 
           onClick={() => setOpts({ ...opts, severanceIncluded: !opts.severanceIncluded })}
           className={`relative h-6 w-11 rounded-full transition-colors ${opts.severanceIncluded ? "bg-blue-600" : "bg-gray-300"}`}
         >
-          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${opts.severanceIncluded ? "translate-x-5" : "translate-x-0.5"}`} />
+          <span className={`absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${opts.severanceIncluded ? "translate-x-5" : "translate-x-0.5"}`} />
         </button>
       </label>
     </div>
@@ -131,29 +138,39 @@ function SalaryInput({ salary, setSalary }: { salary: number; setSalary: (n: num
 export default function App() {
   const [salary, setSalary] = useState(50_000_000);
   const [opts, setOpts] = useState<Options>(defaultOptions);
+  const [year, setYear] = useState<Year>(2027);
   const [compareMode, setCompareMode] = useState(false);
   const [salaryB, setSalaryB] = useState(60_000_000);
 
   const buildInput = (s: number): CalcInput => ({
+    year,
     annualGross: s,
     nonTaxMonthly: opts.nonTaxMonthly,
     dependents: opts.dependents,
-    childrenUnder20: opts.childrenUnder20,
+    children: opts.children,
     severanceIncluded: opts.severanceIncluded,
   });
 
-  const result = useMemo(() => calculate(buildInput(salary)), [salary, opts]);
-  const resultB = useMemo(() => calculate(buildInput(salaryB)), [salaryB, opts]);
+  const result = useMemo(() => calculate(buildInput(salary)), [salary, opts, year]);
+  const resultB = useMemo(() => calculate(buildInput(salaryB)), [salaryB, opts, year]);
 
+  const other = useMemo(() => calculate({ ...buildInput(salary), year: year === 2027 ? 2026 : 2027 }), [salary, opts, year]);
+  const yearDiff = (result.netMonthly - other.netMonthly) * (year === 2027 ? 1 : -1);
+  const rate = RATES[year];
   const netDiff = resultB.netMonthly - result.netMonthly;
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900">
+    <div className="bg-gray-50 text-gray-900">
       <div className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
         {/* 헤더 */}
         <header className="text-center">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1 text-xs font-medium text-gray-500">
-            {BASE_YEAR}년 기준 요율 적용
+          <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1" role="group" aria-label="기준 연도">
+            {([2026, 2027] as Year[]).map((y) => (
+              <button key={y} type="button" aria-pressed={year === y} onClick={() => setYear(y)}
+                className={`rounded-md px-4 py-1.5 text-sm font-medium transition ${year === y ? "bg-gray-900 text-white" : "text-gray-500 hover:text-gray-900"}`}>
+                {y}년
+              </button>
+            ))}
           </div>
           <h1 className="mt-4 text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl">
             연봉 실수령액 계산기
@@ -222,6 +239,11 @@ export default function App() {
               />
             </section>
 
+            <p className="mt-4 rounded-xl border border-gray-200 bg-white px-5 py-4 text-sm text-gray-700">
+              같은 연봉이면 2027년 월 실수령액은 2026년보다{" "}
+              <b className="tabular-nums text-gray-900">{formatKRW(Math.abs(yearDiff))}원 {yearDiff <= 0 ? "적어요" : "많아요"}</b>. 국민연금과 장기요양보험 요율이 오르기 때문입니다.
+            </p>
+
             <section className="mt-6 rounded-xl border border-gray-200 bg-white p-5 sm:p-7">
               <h2 className="mb-4 text-sm font-semibold text-gray-700">공제 항목 상세 (월 기준)</h2>
               <DeductionBars deductions={result.deductions} monthlyGross={result.monthlyGross} />
@@ -257,14 +279,15 @@ export default function App() {
         )}
 
         {/* 계산 기준 안내 */}
-        <footer className="mt-8 rounded-xl border border-gray-200 bg-white p-5 text-xs leading-relaxed text-gray-400">
-          <p className="mb-2 font-semibold text-gray-500">계산 기준 ({BASE_YEAR}년)</p>
+        <footer className="mt-8 rounded-xl border border-gray-200 bg-white p-5 text-xs leading-relaxed text-gray-500">
+          <p className="mb-2 font-semibold text-gray-500">계산 기준 ({year}년)</p>
           <ul className="space-y-1">
-            <li>· 국민연금 {(RATES.nationalPension * 100).toFixed(1)}% (기준소득월액 상한 617만 / 하한 39만 적용)</li>
-            <li>· 건강보험 {(RATES.healthInsurance * 100).toFixed(3)}%, 장기요양 = 건강보험료 × {(RATES.longTermCare * 100).toFixed(2)}%</li>
-            <li>· 고용보험 {(RATES.employment * 100).toFixed(1)}% · 근로소득세는 간이세액표 방식 근사(부양가족·자녀 공제 반영), 지방소득세 = 소득세 10%</li>
+            <li>· 국민연금 {(rate.nationalPension * 100).toFixed(2)}% (기준소득월액 상한 659만원 / 하한 41만원, 2027년 6월까지)</li>
+            <li>· 건강보험 {(rate.healthInsurance * 100).toFixed(3)}%, 장기요양 = 건강보험료 × {(rate.longTermCare * 100).toFixed(2)}%</li>
+            <li>· 고용보험 {(rate.employment * 100).toFixed(1)}%{year === 2027 && " (1.0% 인상안이 확정되지 않아 현행 요율로 계산)"}</li>
+            <li>· 근로소득세는 현행 근로소득 간이세액표(2026년 2월 27일 개정) 100% 기준, 지방소득세는 소득세의 10%</li>
           </ul>
-          <p className="mt-3 text-gray-400">
+          <p className="mt-3">
             ※ 본 계산은 추정치이며, 실제 급여명세서 금액과는 회사 정책·비과세 항목·세액공제 등에 따라 차이가 있을 수 있습니다.
           </p>
         </footer>
